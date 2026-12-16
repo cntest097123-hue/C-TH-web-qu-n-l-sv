@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\StudentPortalController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -33,7 +35,7 @@ Route::view('/admin/dashboard', 'admin.dashboard', [
         ['id' => 'SV0003', 'name' => 'Lê Văn 03', 'class' => 'NN01', 'email' => 'sv0003@example.com', 'status' => 'Bảo lưu', 'statusStyle' => 'paused'],
         ['id' => 'SV0004', 'name' => 'Phạm Thị 04', 'class' => 'QT01', 'email' => 'sv0004@example.com', 'status' => 'Đã tốt nghiệp', 'statusStyle' => 'graduated'],
     ],
-])->name('admin.dashboard');
+])->middleware(['auth', 'role:admin'])->name('admin.dashboard');
 
 Route::view('/admin/students', 'admin.students', [
     'students' => [
@@ -43,7 +45,7 @@ Route::view('/admin/students', 'admin.students', [
         ['number' => 4, 'id' => 'SV0004', 'name' => 'Phạm Thị D', 'birthDate' => '09/11/2002', 'gender' => 'Nữ', 'class' => 'QT01', 'email' => 'sv0004@example.com', 'status' => 'Đã tốt nghiệp', 'statusStyle' => 'graduated'],
         ['number' => 5, 'id' => 'SV0005', 'name' => 'Hoàng Văn E', 'birthDate' => '30/05/2004', 'gender' => 'Nam', 'class' => 'CNTT02', 'email' => 'sv0005@example.com', 'status' => 'Đang học', 'statusStyle' => 'active'],
     ],
-])->name('admin.students');
+])->middleware(['auth', 'role:admin'])->name('admin.students');
 
 Route::view('/admin/classes', 'admin.classes', [
     'classList' => [
@@ -53,7 +55,7 @@ Route::view('/admin/classes', 'admin.classes', [
         ['number' => 4, 'code' => 'NN01', 'name' => 'Ngôn ngữ Anh 01', 'course' => 'Khóa 2024', 'advisor' => 'Phạm Thị Q', 'status' => 'Sắp mở', 'statusStyle' => 'paused'],
         ['number' => 5, 'code' => 'QT01', 'name' => 'Quản trị kinh doanh 01', 'course' => 'Khóa 2021', 'advisor' => 'Hoàng Văn R', 'status' => 'Đã kết thúc', 'statusStyle' => 'graduated'],
     ],
-])->name('admin.classes');
+])->middleware(['auth', 'role:admin'])->name('admin.classes');
 
 Route::view('/admin/subjects', 'admin.subjects', [
     'subjects' => [
@@ -63,7 +65,7 @@ Route::view('/admin/subjects', 'admin.subjects', [
         ['number' => 4, 'code' => 'MH004', 'name' => 'Tiếng Anh chuyên ngành', 'credits' => 4, 'description' => 'Rèn luyện từ vựng và kỹ năng giao tiếp chuyên ngành', 'status' => 'Tạm dừng', 'statusStyle' => 'paused'],
         ['number' => 5, 'code' => 'MH005', 'name' => 'Nguyên lý marketing', 'credits' => 3, 'description' => 'Giới thiệu các khái niệm và chiến lược marketing', 'status' => 'Ngừng giảng dạy', 'statusStyle' => 'graduated'],
     ],
-])->name('admin.subjects');
+])->middleware(['auth', 'role:admin'])->name('admin.subjects');
 
 Route::view('/admin/schedules', 'admin.schedules', [
     'schedules' => [
@@ -73,14 +75,32 @@ Route::view('/admin/schedules', 'admin.schedules', [
         ['number' => 4, 'code' => 'LH004', 'subjectCode' => 'MH004', 'subjectName' => 'Tiếng Anh chuyên ngành', 'class' => 'NN01', 'day' => 'Thứ 5', 'startPeriod' => 7, 'endPeriod' => 10, 'room' => 'D302', 'semester' => 'Học kỳ 1 năm học 2025-2026'],
         ['number' => 5, 'code' => 'LH005', 'subjectCode' => 'MH005', 'subjectName' => 'Nguyên lý marketing', 'class' => 'QT01', 'day' => 'Thứ 6', 'startPeriod' => 4, 'endPeriod' => 6, 'room' => 'C201', 'semester' => 'Học kỳ 1 năm học 2025-2026'],
     ],
-])->name('admin.schedules');
+])->middleware(['auth', 'role:admin'])->name('admin.schedules');
 
-Route::view('/admin/grades', 'admin.grades')->name('admin.grades');
+Route::view('/admin/grades', 'admin.grades')
+    ->middleware(['auth', 'role:admin'])
+    ->name('admin.grades');
 
-Route::view('/admin/results', 'admin.results')->name('admin.results');
+Route::view('/admin/results', 'admin.results')
+    ->middleware(['auth', 'role:admin'])
+    ->name('admin.results');
 
-Route::view('/login', 'auth.login')->name('demo.login');
+Route::get('/login', [AuthController::class, 'showLogin'])
+    ->middleware('guest')
+    ->name('login');
 
-Route::view('/student/schedule', 'student.schedule')->name('student.schedule');
+Route::post('/login', [AuthController::class, 'login'])
+    ->middleware(['guest', 'throttle:6,1'])
+    ->name('login.store');
 
-Route::view('/student/results', 'student.results')->name('student.results');
+Route::post('/logout', [AuthController::class, 'logout'])
+    ->middleware('auth')
+    ->name('logout');
+
+Route::get('/student/schedule', [StudentPortalController::class, 'schedule'])
+    ->middleware(['auth', 'role:student'])
+    ->name('student.schedule');
+
+Route::get('/student/results', [StudentPortalController::class, 'results'])
+    ->middleware(['auth', 'role:student'])
+    ->name('student.results');

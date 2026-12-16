@@ -3257,11 +3257,11 @@ function initStudentSchedulePage() {
     }
 
     function render() {
-        const data = loadStore();
+        const data = window.mgstStudentData;
 
         if (!data) {
             showEmptyTimetable();
-            showScheduleMessage(['Không thể tải dữ liệu thời khóa biểu từ LocalStorage.']);
+            showScheduleMessage(['Không thể tải dữ liệu thời khóa biểu.']);
             return;
         }
 
@@ -3374,7 +3374,7 @@ function initStudentSchedulePage() {
             return;
         }
 
-        const subject = loadStore()?.subjects.find((item) => item.code === schedule.subjectCode);
+        const subject = window.mgstStudentData?.subjects.find((item) => item.code === schedule.subjectCode);
 
         if (!subject) {
             showScheduleMessage([`Không tìm thấy thông tin môn học ${schedule.subjectCode}.`]);
@@ -3405,12 +3405,6 @@ function initStudentSchedulePage() {
     });
 
     render();
-    window.addEventListener('storage', (event) => {
-        if (event.key === storageKey) {
-            render();
-        }
-    });
-    window.addEventListener('mgst-demo-updated', render);
 }
 
 function initStudentResultsPage() {
@@ -3453,48 +3447,18 @@ function initStudentResultsPage() {
     }
 
     function getTotalScore(grade) {
-        if (!Number.isFinite(grade.coursework) || !Number.isFinite(grade.exam)) {
-            return null;
-        }
-
-        const weightedScore = grade.coursework * 0.4 + grade.exam * 0.6;
-        return Math.round((weightedScore + Number.EPSILON) * 10) / 10;
+        return grade.totalScore;
     }
 
-    function getGradeScale(totalScore) {
-        if (totalScore === null) {
+    function getGradeScale(grade) {
+        if (grade.letterGrade === null) {
             return null;
         }
 
-        if (totalScore >= 8.5) {
-            return { letter: 'A', gradePoint: 4 };
-        }
-
-        if (totalScore >= 8) {
-            return { letter: 'B+', gradePoint: 3.5 };
-        }
-
-        if (totalScore >= 7) {
-            return { letter: 'B', gradePoint: 3 };
-        }
-
-        if (totalScore >= 6.5) {
-            return { letter: 'C+', gradePoint: 2.5 };
-        }
-
-        if (totalScore >= 5.5) {
-            return { letter: 'C', gradePoint: 2 };
-        }
-
-        if (totalScore >= 5) {
-            return { letter: 'D+', gradePoint: 1.5 };
-        }
-
-        if (totalScore >= 4) {
-            return { letter: 'D', gradePoint: 1 };
-        }
-
-        return { letter: 'F', gradePoint: 0 };
+        return {
+            letter: grade.letterGrade,
+            gradePoint: grade.gradePoint,
+        };
     }
 
     function setStudentInformation(data, student) {
@@ -3538,9 +3502,9 @@ function initStudentResultsPage() {
         grades.forEach((grade) => {
             const subject = data.subjects.find((item) => item.code === grade.subjectCode);
             const totalScore = getTotalScore(grade);
-            const scale = getGradeScale(totalScore);
+            const scale = getGradeScale(grade);
 
-            if (totalScore === null || !subject || !Number.isFinite(subject.credits)) {
+            if (totalScore === null || !scale || !subject || !Number.isFinite(subject.credits)) {
                 return;
             }
 
@@ -3580,7 +3544,7 @@ function initStudentResultsPage() {
         grades.forEach((grade, index) => {
             const subject = data.subjects.find((item) => item.code === grade.subjectCode);
             const totalScore = getTotalScore(grade);
-            const scale = getGradeScale(totalScore);
+            const scale = getGradeScale(grade);
             const row = document.createElement('tr');
             const outcomeCell = document.createElement('td');
             const outcome = document.createElement('span');
@@ -3647,7 +3611,7 @@ function initStudentResultsPage() {
     }
 
     function render() {
-        const data = loadStore();
+        const data = window.mgstStudentData;
 
         if (!data) {
             setStudentInformation({ students: [], classes: [] }, null);
@@ -3717,37 +3681,8 @@ function initStudentResultsPage() {
     });
 
     render();
-    window.addEventListener('storage', (event) => {
-        if (event.key === storageKey) {
-            render();
-        }
-    });
-    window.addEventListener('mgst-demo-updated', render);
 }
 
-function initDemoLoginPage() {
-    const form = document.querySelector('[data-demo-login-form]');
-
-    if (!form) {
-        return;
-    }
-
-    form.addEventListener('submit', (event) => {
-        event.preventDefault();
-        const redirectUrl = form.dataset.loginRedirect;
-
-        if (!redirectUrl) {
-            const message = document.querySelector('[data-demo-login-message]');
-            message.textContent = 'Không tìm thấy trang đích đăng nhập.';
-            message.hidden = false;
-            return;
-        }
-
-        window.location.assign(redirectUrl);
-    });
-}
-
-loadStore();
 initStudentsPage();
 initClassesPage();
 initSubjectsPage();
@@ -3757,4 +3692,3 @@ initResultsPage();
 initDashboardPage();
 initStudentSchedulePage();
 initStudentResultsPage();
-initDemoLoginPage();

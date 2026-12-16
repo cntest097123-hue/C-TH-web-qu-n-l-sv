@@ -2,15 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class AdminSubjectsTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_admin_subjects_url_renders_the_subject_list_and_marks_its_menu_active(): void
     {
         $this->withoutVite();
 
-        $response = $this->get('/admin/subjects');
+        $response = $this->actingAs(User::factory()->admin()->create())
+            ->get('/admin/subjects');
 
         $response->assertOk()
             ->assertSee('Danh sách môn học')
