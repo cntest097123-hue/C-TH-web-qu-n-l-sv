@@ -1,0 +1,54 @@
+
+# Git
+.git
+.gitignore
+
+# Environment files and credentials
+.env
+.env.*
+!.env.example
+!.env.docker.example
+auth.json
+.npmrc
+
+# Dependencies
+node_modules/
+vendor/
+
+# Frontend build artifacts
+public/build/
+public/hot
+public/storage
+public/fonts-manifest.dev.json
+
+# Local database files
+database/*.sqlite
+database/*.sqlite-*
+
+# Laravel runtime files
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/*.key
+storage/pail/
+bootstrap/cache/*.php
+
+# Testing cache
+.phpunit.cache/
+.phpunit.result.cache
+coverage/
+
+# IDE and development tools
+.vscode/
+.idea/
+.cursor/
+.codex/
+.nova/
+.zed/
+.mcp.json
+
+# Temporary and system files
+*.log
+.DS_Store
+Thumbs.db
