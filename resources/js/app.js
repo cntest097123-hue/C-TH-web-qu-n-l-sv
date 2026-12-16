@@ -1,5 +1,5 @@
 const storageKey = 'mgst-demo:v1';
-const pageSize = 5;
+const pageSize = 10;
 
 const initialData = {
     version: 1,
@@ -87,7 +87,68 @@ function createSampleSchedules(subjects, classes) {
     });
 }
 
+function createSampleGrades(students, subjects) {
+    if (students.length === 0 || subjects.length === 0) {
+        return [];
+    }
+
+    const sampleScores = [
+        [8, 7.5],
+        [9, 8.5],
+        [6.5, 7],
+        [7, 6],
+        [4.5, 3.5],
+    ];
+    const sampleSubjectOrder = [0, 2, 3, 4, 1];
+    const gradeCount = Math.min(30, students.length * subjects.length);
+    const gradePairs = Array.from(
+        { length: Math.min(5, students.length, gradeCount) },
+        (_, index) => ({
+            studentIndex: index,
+            subjectIndex: sampleSubjectOrder[index] % subjects.length,
+        }),
+    );
+    const existingPairs = new Set(gradePairs.map((pair) => `${pair.studentIndex}:${pair.subjectIndex}`));
+
+    for (let candidateIndex = 0; candidateIndex < students.length * subjects.length
+        && gradePairs.length < gradeCount; candidateIndex += 1) {
+        const studentIndex = candidateIndex % students.length;
+        const subjectIndex = Math.floor(candidateIndex / students.length);
+        const pairKey = `${studentIndex}:${subjectIndex}`;
+
+        if (!existingPairs.has(pairKey)) {
+            gradePairs.push({ studentIndex, subjectIndex });
+            existingPairs.add(pairKey);
+        }
+    }
+
+    return gradePairs.map(({ studentIndex, subjectIndex }, index) => {
+        const student = students[studentIndex];
+        const subject = subjects[subjectIndex];
+        const [coursework, exam] = sampleScores[index % sampleScores.length];
+
+        return {
+            id: `DG${String(index + 1).padStart(4, '0')}`,
+            studentId: student.id,
+            subjectCode: subject.code,
+            semester: index < 20
+                ? 'Học kỳ 1 năm học 2025-2026'
+                : 'Học kỳ 2 năm học 2025-2026',
+            coursework,
+            exam,
+        };
+    });
+}
+
 initialData.schedules = createSampleSchedules(initialData.subjects, initialData.classes);
+
+function calculateFinalScore(coursework, exam) {
+    return Number((coursework * 0.4 + exam * 0.6).toFixed(2));
+}
+
+function formatScore(score) {
+    return Number(score).toFixed(2).replace(/\.?0+$/, '');
+}
 
 const notice = document.querySelector('[data-demo-notice]');
 
@@ -118,6 +179,12 @@ function isValidStore(data) {
         && typeof record === 'object'
         && fields.every((field) => typeof record[field] === 'string')
     ));
+    const isValidGradeScore = (score) => (
+        Number.isFinite(score)
+        && score >= 0
+        && score <= 10
+        && Math.abs(score * 100 - Math.round(score * 100)) < 1e-8
+    );
 
     return data !== null
         && typeof data === 'object'
@@ -139,6 +206,15 @@ function isValidStore(data) {
                     && schedule.startPeriod >= 1
                     && schedule.endPeriod <= 12
                     && schedule.endPeriod > schedule.startPeriod
+                ))
+            ))
+        && (!Object.prototype.hasOwnProperty.call(data, 'grades')
+            || (
+                Array.isArray(data.grades)
+                && hasStringFields(data.grades, ['id', 'studentId', 'subjectCode', 'semester'])
+                && data.grades.every((grade) => (
+                    isValidGradeScore(grade.coursework)
+                    && isValidGradeScore(grade.exam)
                 ))
             ))
         && Number.isFinite(data.registrations);
@@ -228,6 +304,28 @@ window.MgstDemoStore = {
     update: updateStore,
     storageKey,
 };
+
+function initializeGrades() {
+    const data = loadStore();
+
+    if (!data) {
+        return null;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(data, 'grades')) {
+        return data;
+    }
+
+    const saved = updateStore((currentData) => {
+        if (Object.prototype.hasOwnProperty.call(currentData, 'grades')) {
+            return false;
+        }
+
+        currentData.grades = createSampleGrades(currentData.students, currentData.subjects);
+    });
+
+    return saved ? loadStore() : null;
+}
 
 function initStudentsPage() {
     const page = document.querySelector('[data-students-page]');
@@ -2005,6 +2103,904 @@ function initSchedulesPage() {
     window.addEventListener('mgst-demo-updated', render);
 }
 
+function initGradesPage() {
+    const page = document.querySelector('[data-grades-page]');
+
+    if (!page) {
+        return;
+    }
+
+    if (!initializeGrades()) {
+        return;
+    }
+
+    const searchInput = document.querySelector('[data-grade-search]');
+    const classFilter = document.querySelector('[data-grade-class-filter]');
+    const subjectFilter = document.querySelector('[data-grade-subject-filter]');
+    const semesterFilter = document.querySelector('[data-grade-semester-filter]');
+    const rowsContainer = document.querySelector('[data-grade-rows]');
+    const countLabel = document.querySelector('[data-grade-count]');
+    const pagination = document.querySelector('[data-grade-pagination]');
+    const dialog = document.querySelector('[data-grade-dialog]');
+    const form = document.querySelector('[data-grade-form]');
+    const formError = document.querySelector('[data-grade-form-error]');
+    const dialogTitle = document.querySelector('[data-grade-dialog-title]');
+    const saveButton = document.querySelector('[data-grade-form-save]');
+    const studentOptions = document.querySelector('[data-grade-form-student]');
+    const subjectOptions = document.querySelector('[data-grade-form-subject]');
+    const semesterOptions = document.querySelector('[data-grade-form-semester]');
+    const courseworkInput = form.elements.namedItem('coursework');
+    const examInput = form.elements.namedItem('exam');
+    const totalPreview = document.querySelector('[data-grade-total]');
+    const details = document.querySelector('[data-grade-details]');
+    const defaultSemesters = [
+        'Học kỳ 1 năm học 2025-2026',
+        'Học kỳ 2 năm học 2025-2026',
+    ];
+    let currentPage = 1;
+    let editingGradeId = null;
+
+    function addCell(row, value, className = '') {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+
+        if (className !== '') {
+            cell.className = className;
+        }
+
+        row.append(cell);
+
+        return cell;
+    }
+
+    function replaceOptions(select, placeholder, options, selectedValue = '') {
+        const optionElements = [new Option(placeholder, '')];
+
+        options.forEach((option) => {
+            optionElements.push(new Option(option.label, option.value));
+        });
+
+        select.replaceChildren(...optionElements);
+        select.value = options.some((option) => option.value === selectedValue) ? selectedValue : '';
+    }
+
+    function getStudent(data, studentId) {
+        return data.students.find((student) => student.id === studentId);
+    }
+
+    function getSubject(data, subjectCode) {
+        return data.subjects.find((subject) => subject.code === subjectCode);
+    }
+
+    function renderFilterOptions(data) {
+        const selectedClass = classFilter.value;
+        const selectedSubject = subjectFilter.value;
+        const selectedSemester = semesterFilter.value;
+
+        replaceOptions(
+            classFilter,
+            'Tất cả lớp',
+            [...new Set(data.students.map((student) => student.class))]
+                .sort((first, second) => first.localeCompare(second, 'vi'))
+                .map((classCode) => ({ value: classCode, label: classCode })),
+            selectedClass,
+        );
+        replaceOptions(
+            subjectFilter,
+            'Tất cả môn học',
+            data.subjects.map((subject) => ({
+                value: subject.code,
+                label: subject.name,
+            })),
+            selectedSubject,
+        );
+        replaceOptions(
+            semesterFilter,
+            'Tất cả học kỳ',
+            [...new Set(data.grades.map((grade) => grade.semester))]
+                .map((semester) => ({ value: semester, label: semester })),
+            selectedSemester,
+        );
+    }
+
+    function renderFormOptions(data) {
+        const selectedStudent = studentOptions.value;
+        const selectedSubject = subjectOptions.value;
+        const selectedSemester = semesterOptions.value;
+        const semesters = [...new Set([
+            ...defaultSemesters,
+            ...data.grades.map((grade) => grade.semester),
+        ])];
+
+        replaceOptions(
+            studentOptions,
+            data.students.length > 0 ? 'Chọn sinh viên' : 'Chưa có sinh viên',
+            data.students.map((student) => ({
+                value: student.id,
+                label: `${student.id} - ${student.name} (${student.class})`,
+            })),
+            selectedStudent,
+        );
+        replaceOptions(
+            subjectOptions,
+            data.subjects.length > 0 ? 'Chọn môn học' : 'Chưa có môn học',
+            data.subjects.map((subject) => ({
+                value: subject.code,
+                label: `${subject.code} - ${subject.name}`,
+            })),
+            selectedSubject,
+        );
+        replaceOptions(
+            semesterOptions,
+            'Chọn học kỳ',
+            semesters.map((semester) => ({ value: semester, label: semester })),
+            selectedSemester,
+        );
+    }
+
+    function getFilteredGrades(data) {
+        const searchTerm = searchInput.value.trim().toLocaleLowerCase('vi');
+        const selectedClass = classFilter.value;
+        const selectedSubject = subjectFilter.value;
+        const selectedSemester = semesterFilter.value;
+
+        return data.grades.filter((grade) => {
+            const student = getStudent(data, grade.studentId);
+            const searchableText = `${grade.studentId} ${student ? student.name : ''}`
+                .toLocaleLowerCase('vi');
+
+            return (searchTerm === '' || searchableText.includes(searchTerm))
+                && (selectedClass === '' || (student && student.class === selectedClass))
+                && (selectedSubject === '' || grade.subjectCode === selectedSubject)
+                && (selectedSemester === '' || grade.semester === selectedSemester);
+        });
+    }
+
+    function createActionButton(action, grade) {
+        const button = document.createElement('button');
+        const icons = {
+            view: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.2-6 9.5-6 9.5 6 9.5 6-3.2 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/></svg>',
+            edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.5-.8 4.3 4.3-.8L19 8.5 15.5 5zM13.8 6.7l3.5 3.5"/></svg>',
+            delete: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>',
+        };
+        const labels = {
+            view: 'Xem chi tiết',
+            edit: 'Chỉnh sửa',
+            delete: 'Xóa',
+        };
+
+        button.type = 'button';
+        button.className = `grade-action grade-action-${action}`;
+        button.dataset.gradeAction = action;
+        button.dataset.gradeId = grade.id;
+        button.setAttribute('aria-label', `${labels[action]} điểm ${grade.studentId}`);
+        button.innerHTML = icons[action];
+
+        return button;
+    }
+
+    function renderRows(grades, data, startIndex) {
+        rowsContainer.replaceChildren();
+
+        if (grades.length === 0) {
+            const row = document.createElement('tr');
+            const cell = addCell(row, 'Không tìm thấy điểm sinh viên phù hợp.');
+            cell.colSpan = 9;
+            rowsContainer.append(row);
+            return;
+        }
+
+        grades.forEach((grade, index) => {
+            const student = getStudent(data, grade.studentId);
+            const subject = getSubject(data, grade.subjectCode);
+            const finalScore = calculateFinalScore(grade.coursework, grade.exam);
+            const row = document.createElement('tr');
+            const actionsCell = document.createElement('td');
+            const actions = document.createElement('div');
+
+            addCell(row, String(startIndex + index + 1));
+            addCell(row, grade.studentId);
+            addCell(row, student ? student.name : 'Sinh viên không còn tồn tại', 'grade-student-name');
+            addCell(row, student ? student.class : '—');
+            addCell(row, subject ? subject.name : grade.subjectCode, 'grade-subject-name');
+            addCell(row, formatScore(grade.coursework));
+            addCell(row, formatScore(grade.exam));
+            addCell(row, formatScore(finalScore), `grade-final-score${finalScore < 5 ? ' is-failing' : ''}`);
+
+            actions.className = 'grades-actions';
+            actions.append(
+                createActionButton('view', grade),
+                createActionButton('edit', grade),
+                createActionButton('delete', grade),
+            );
+            actionsCell.append(actions);
+            row.append(actionsCell);
+            rowsContainer.append(row);
+        });
+    }
+
+    function renderPagination(totalPages) {
+        const previousButton = document.createElement('button');
+        const nextButton = document.createElement('button');
+        const pageButtons = [];
+        const firstPage = Math.max(1, Math.min(currentPage - 2, totalPages - 4));
+        const lastPage = Math.min(totalPages, firstPage + 4);
+
+        previousButton.type = 'button';
+        previousButton.className = 'grade-page-button grade-page-previous';
+        previousButton.textContent = 'Trang trước';
+        previousButton.disabled = currentPage === 1;
+        previousButton.dataset.gradePagePrevious = '';
+
+        for (let pageNumber = firstPage; pageNumber <= lastPage; pageNumber += 1) {
+            const pageButton = document.createElement('button');
+            pageButton.type = 'button';
+            pageButton.className = `grade-page-button${pageNumber === currentPage ? ' is-current' : ''}`;
+            pageButton.textContent = String(pageNumber);
+            pageButton.dataset.gradePageNumber = String(pageNumber);
+
+            if (pageNumber === currentPage) {
+                pageButton.setAttribute('aria-current', 'page');
+            }
+
+            pageButtons.push(pageButton);
+        }
+
+        nextButton.type = 'button';
+        nextButton.className = 'grade-page-button';
+        nextButton.textContent = 'Trang sau';
+        nextButton.disabled = currentPage === totalPages;
+        nextButton.dataset.gradePageNext = '';
+        pagination.replaceChildren(previousButton, ...pageButtons, nextButton);
+    }
+
+    function render() {
+        const data = loadStore();
+
+        if (!data || !Array.isArray(data.grades)) {
+            return;
+        }
+
+        renderFilterOptions(data);
+
+        const filteredGrades = getFilteredGrades(data);
+        const totalPages = Math.max(1, Math.ceil(filteredGrades.length / pageSize));
+        currentPage = Math.min(currentPage, totalPages);
+        const startIndex = (currentPage - 1) * pageSize;
+        const visibleGrades = filteredGrades.slice(startIndex, startIndex + pageSize);
+        const firstVisible = filteredGrades.length === 0 ? 0 : startIndex + 1;
+        const lastVisible = Math.min(startIndex + pageSize, filteredGrades.length);
+
+        renderRows(visibleGrades, data, startIndex);
+        countLabel.textContent = `Hiển thị ${firstVisible} - ${lastVisible} trong tổng số ${filteredGrades.length} bản ghi điểm`;
+        renderPagination(totalPages);
+    }
+
+    function setFormError(message) {
+        formError.textContent = message;
+        formError.hidden = message === '';
+    }
+
+    function updateTotalPreview() {
+        const coursework = courseworkInput.valueAsNumber;
+        const exam = examInput.valueAsNumber;
+
+        if (!Number.isFinite(coursework) || !Number.isFinite(exam)
+            || coursework < 0 || coursework > 10 || exam < 0 || exam > 10) {
+            totalPreview.textContent = '—';
+            return;
+        }
+
+        totalPreview.textContent = formatScore(calculateFinalScore(coursework, exam));
+    }
+
+    function setGradeDetails(data, grade) {
+        const student = getStudent(data, grade.studentId);
+        const subject = getSubject(data, grade.subjectCode);
+        const detailValues = [
+            ['student-id', grade.studentId],
+            ['student-name', student ? student.name : 'Sinh viên không còn tồn tại'],
+            ['class', student ? student.class : '—'],
+            ['subject', subject ? subject.name : grade.subjectCode],
+            ['semester', grade.semester],
+            ['coursework', formatScore(grade.coursework)],
+            ['exam', formatScore(grade.exam)],
+            ['final', formatScore(calculateFinalScore(grade.coursework, grade.exam))],
+        ];
+
+        detailValues.forEach(([key, value]) => {
+            const detail = document.querySelector(`[data-grade-detail-${key}]`);
+            detail.textContent = value;
+        });
+    }
+
+    function openDialog(mode, grade = null) {
+        const data = loadStore();
+
+        if (!data || !Array.isArray(data.grades)) {
+            return;
+        }
+
+        const currentGrade = grade
+            ? data.grades.find((item) => item.id === grade.id)
+            : null;
+
+        if (grade && !currentGrade) {
+            showNotice('Không tìm thấy điểm trong dữ liệu đã lưu.');
+            return;
+        }
+
+        if (mode !== 'view' && (data.students.length === 0 || data.subjects.length === 0)) {
+            showNotice('Cần có ít nhất một sinh viên và một môn học trước khi nhập điểm.');
+            return;
+        }
+
+        editingGradeId = currentGrade ? currentGrade.id : null;
+        form.reset();
+        setFormError('');
+        renderFormOptions(data);
+
+        const readOnly = mode === 'view';
+        dialogTitle.textContent = mode === 'add'
+            ? 'Nhập điểm'
+            : mode === 'edit'
+                ? 'Chỉnh sửa điểm'
+                : 'Chi tiết điểm sinh viên';
+        saveButton.hidden = readOnly;
+        details.hidden = !readOnly;
+        form.hidden = readOnly;
+
+        if (currentGrade) {
+            if (readOnly) {
+                setGradeDetails(data, currentGrade);
+            } else {
+                studentOptions.value = currentGrade.studentId;
+                subjectOptions.value = currentGrade.subjectCode;
+                semesterOptions.value = currentGrade.semester;
+                form.elements.namedItem('coursework').value = String(currentGrade.coursework);
+                form.elements.namedItem('exam').value = String(currentGrade.exam);
+                updateTotalPreview();
+            }
+        } else {
+            studentOptions.value = data.students[0]?.id ?? '';
+            subjectOptions.value = data.subjects[0]?.code ?? '';
+            semesterOptions.value = defaultSemesters[0];
+            updateTotalPreview();
+        }
+
+        dialog.showModal();
+    }
+
+    function nextGradeId(grades) {
+        let nextNumber = 1;
+        const existingIds = new Set(grades.map((grade) => grade.id));
+        let gradeId = `DG${String(nextNumber).padStart(4, '0')}`;
+
+        while (existingIds.has(gradeId)) {
+            nextNumber += 1;
+            gradeId = `DG${String(nextNumber).padStart(4, '0')}`;
+        }
+
+        return gradeId;
+    }
+
+    document.addEventListener('click', (event) => {
+        const addButton = event.target.closest('[data-grade-add]');
+
+        if (addButton) {
+            openDialog('add');
+            return;
+        }
+
+        const actionButton = event.target.closest('[data-grade-action]');
+
+        if (actionButton) {
+            const data = loadStore();
+            const grade = data?.grades.find((item) => item.id === actionButton.dataset.gradeId);
+
+            if (!grade) {
+                showNotice('Không tìm thấy điểm trong dữ liệu đã lưu.');
+                return;
+            }
+
+            if (actionButton.dataset.gradeAction === 'delete') {
+                if (window.confirm(`Bạn có chắc muốn xóa điểm của sinh viên ${grade.studentId}?`)) {
+                    const saved = updateStore((currentData) => {
+                        const gradeIndex = currentData.grades.findIndex((item) => item.id === grade.id);
+
+                        if (gradeIndex === -1) {
+                            throw new Error('Điểm cần xóa không còn tồn tại.');
+                        }
+
+                        currentData.grades.splice(gradeIndex, 1);
+                    });
+
+                    if (saved) {
+                        showNotice('Đã xóa điểm sinh viên.', 'success');
+                        render();
+                    }
+                }
+
+                return;
+            }
+
+            openDialog(actionButton.dataset.gradeAction, grade);
+            return;
+        }
+
+        if (event.target.closest('[data-grade-page-previous]')) {
+            currentPage = Math.max(1, currentPage - 1);
+            render();
+        } else if (event.target.closest('[data-grade-page-next]')) {
+            currentPage += 1;
+            render();
+        } else {
+            const pageButton = event.target.closest('[data-grade-page-number]');
+
+            if (pageButton) {
+                currentPage = Number(pageButton.dataset.gradePageNumber);
+                render();
+            }
+        }
+    });
+
+    document.querySelectorAll('[data-grade-dialog-close]').forEach((button) => {
+        button.addEventListener('click', () => dialog.close());
+    });
+
+    searchInput.addEventListener('input', () => {
+        currentPage = 1;
+        render();
+    });
+    classFilter.addEventListener('change', () => {
+        currentPage = 1;
+        render();
+    });
+    subjectFilter.addEventListener('change', () => {
+        currentPage = 1;
+        render();
+    });
+    semesterFilter.addEventListener('change', () => {
+        currentPage = 1;
+        render();
+    });
+    courseworkInput.addEventListener('input', updateTotalPreview);
+    examInput.addEventListener('input', updateTotalPreview);
+
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        setFormError('');
+
+        if (!form.reportValidity()) {
+            return;
+        }
+
+        const courseworkText = courseworkInput.value.trim();
+        const examText = examInput.value.trim();
+        const scorePattern = /^\d+(?:\.\d{1,2})?$/;
+
+        if (!scorePattern.test(courseworkText) || !scorePattern.test(examText)) {
+            setFormError('Điểm chỉ được nhập tối đa 2 chữ số thập phân.');
+            return;
+        }
+
+        const grade = {
+            studentId: studentOptions.value,
+            subjectCode: subjectOptions.value,
+            semester: semesterOptions.value,
+            coursework: Number(courseworkText),
+            exam: Number(examText),
+        };
+        const data = loadStore();
+
+        if (!data || !Array.isArray(data.grades)) {
+            return;
+        }
+
+        const hasStudent = data.students.some((student) => student.id === grade.studentId);
+        const hasSubject = data.subjects.some((subject) => subject.code === grade.subjectCode);
+
+        if (!hasStudent || !hasSubject) {
+            setFormError('Vui lòng chọn sinh viên và môn học đang có trong dữ liệu.');
+            return;
+        }
+
+        const isDuplicate = data.grades.some((item) => (
+            item.id !== editingGradeId
+            && item.studentId === grade.studentId
+            && item.subjectCode === grade.subjectCode
+            && item.semester === grade.semester
+        ));
+
+        if (isDuplicate) {
+            setFormError('Sinh viên đã có điểm môn học này trong học kỳ đã chọn.');
+            return;
+        }
+
+        const saved = updateStore((currentData) => {
+            if (editingGradeId) {
+                const gradeIndex = currentData.grades.findIndex((item) => item.id === editingGradeId);
+
+                if (gradeIndex === -1) {
+                    throw new Error('Điểm cần chỉnh sửa không còn tồn tại.');
+                }
+
+                const duplicate = currentData.grades.some((item) => (
+                    item.id !== editingGradeId
+                    && item.studentId === grade.studentId
+                    && item.subjectCode === grade.subjectCode
+                    && item.semester === grade.semester
+                ));
+
+                if (duplicate) {
+                    setFormError('Sinh viên đã có điểm môn học này trong học kỳ đã chọn.');
+                    return false;
+                }
+
+                currentData.grades[gradeIndex] = { ...currentData.grades[gradeIndex], ...grade };
+            } else {
+                const duplicate = currentData.grades.some((item) => (
+                    item.studentId === grade.studentId
+                    && item.subjectCode === grade.subjectCode
+                    && item.semester === grade.semester
+                ));
+
+                if (duplicate) {
+                    setFormError('Sinh viên đã có điểm môn học này trong học kỳ đã chọn.');
+                    return false;
+                }
+
+                currentData.grades.push({
+                    id: nextGradeId(currentData.grades),
+                    ...grade,
+                });
+            }
+        });
+
+        if (saved) {
+            dialog.close();
+            showNotice(editingGradeId ? 'Đã cập nhật điểm sinh viên.' : 'Đã nhập điểm sinh viên.', 'success');
+            currentPage = editingGradeId ? currentPage : 1;
+            render();
+        }
+    });
+
+    render();
+    window.addEventListener('storage', (event) => {
+        if (event.key === storageKey) {
+            render();
+        }
+    });
+    window.addEventListener('mgst-demo-updated', render);
+}
+
+function initResultsPage() {
+    const page = document.querySelector('[data-results-page]');
+
+    if (!page) {
+        return;
+    }
+
+    const searchInput = document.querySelector('[data-results-search]');
+    const classFilter = document.querySelector('[data-results-class-filter]');
+    const subjectFilter = document.querySelector('[data-results-subject-filter]');
+    const semesterFilter = document.querySelector('[data-results-semester-filter]');
+    const resetButton = document.querySelector('[data-results-reset]');
+    const rowsContainer = document.querySelector('[data-results-rows]');
+    const countLabel = document.querySelector('[data-results-count]');
+    const pagination = document.querySelector('[data-results-pagination]');
+    const totalStudentsValue = document.querySelector('[data-results-total-students]');
+    const passedStudentsValue = document.querySelector('[data-results-passed-students]');
+    const failedStudentsValue = document.querySelector('[data-results-failed-students]');
+    const averageScoreValue = document.querySelector('[data-results-average-score]');
+    let currentPage = 1;
+    let hasShownMissingGradesNotice = false;
+    let hasShownInvalidReferenceNotice = false;
+
+    function getStudent(data, studentId) {
+        return data.students.find((student) => student.id === studentId);
+    }
+
+    function getSubject(data, subjectCode) {
+        return data.subjects.find((subject) => subject.code === subjectCode);
+    }
+
+    function getAcademicClassification(finalScore) {
+        if (finalScore >= 8.5) {
+            return { label: 'Giỏi', style: 'excellent', passed: true };
+        }
+
+        if (finalScore >= 6) {
+            return { label: 'Khá', style: 'good', passed: true };
+        }
+
+        if (finalScore >= 4) {
+            return { label: 'Trung bình', style: 'average', passed: true };
+        }
+
+        return { label: 'Kém', style: 'poor', passed: false };
+    }
+
+    function replaceOptions(select, placeholder, options, selectedValue = '') {
+        const optionElements = [new Option(placeholder, '')];
+
+        options.forEach((option) => {
+            optionElements.push(new Option(option.label, option.value));
+        });
+
+        select.replaceChildren(...optionElements);
+        select.value = options.some((option) => option.value === selectedValue) ? selectedValue : '';
+    }
+
+    function getValidResults(data) {
+        const grades = Array.isArray(data.grades) ? data.grades : [];
+        const validGrades = grades.filter((grade) => (
+            getStudent(data, grade.studentId) !== undefined
+            && getSubject(data, grade.subjectCode) !== undefined
+        ));
+
+        if (validGrades.length !== grades.length && !hasShownInvalidReferenceNotice) {
+            showNotice('Một số điểm tham chiếu sinh viên hoặc môn học không còn tồn tại và đã được bỏ qua.');
+            hasShownInvalidReferenceNotice = true;
+        }
+
+        return validGrades;
+    }
+
+    function renderFilterOptions(data, grades) {
+        const selectedClass = classFilter.value;
+        const selectedSubject = subjectFilter.value;
+        const selectedSemester = semesterFilter.value;
+        const classes = [...new Set(grades.map((grade) => getStudent(data, grade.studentId).class))]
+            .sort((first, second) => first.localeCompare(second, 'vi'));
+        const subjects = [...new Set(grades.map((grade) => grade.subjectCode))]
+            .map((subjectCode) => getSubject(data, subjectCode));
+
+        replaceOptions(
+            classFilter,
+            'Tất cả lớp',
+            classes.map((classCode) => ({ value: classCode, label: classCode })),
+            selectedClass,
+        );
+        replaceOptions(
+            subjectFilter,
+            'Tất cả môn học',
+            subjects.map((subject) => ({
+                value: subject.code,
+                label: subject.name,
+            })),
+            selectedSubject,
+        );
+        replaceOptions(
+            semesterFilter,
+            'Tất cả học kỳ',
+            [...new Set(grades.map((grade) => grade.semester))]
+                .map((semester) => ({ value: semester, label: semester })),
+            selectedSemester,
+        );
+    }
+
+    function getFilteredResults(grades, data) {
+        const searchTerm = searchInput.value.trim().toLocaleLowerCase('vi');
+        const selectedClass = classFilter.value;
+        const selectedSubject = subjectFilter.value;
+        const selectedSemester = semesterFilter.value;
+
+        return grades.filter((grade) => {
+            const student = getStudent(data, grade.studentId);
+            const searchableText = `${student.id} ${student.name}`.toLocaleLowerCase('vi');
+
+            return (searchTerm === '' || searchableText.includes(searchTerm))
+                && (selectedClass === '' || student.class === selectedClass)
+                && (selectedSubject === '' || grade.subjectCode === selectedSubject)
+                && (selectedSemester === '' || grade.semester === selectedSemester);
+        });
+    }
+
+    function renderStatistics(grades) {
+        const failedStudents = new Set();
+        const allStudents = new Set();
+        let totalScore = 0;
+
+        grades.forEach((grade) => {
+            const finalScore = calculateFinalScore(grade.coursework, grade.exam);
+            allStudents.add(grade.studentId);
+            totalScore += finalScore;
+
+            if (!getAcademicClassification(finalScore).passed) {
+                failedStudents.add(grade.studentId);
+            }
+        });
+
+        const totalStudents = allStudents.size;
+        const numberOfFailedStudents = failedStudents.size;
+
+        totalStudentsValue.textContent = String(totalStudents);
+        failedStudentsValue.textContent = String(numberOfFailedStudents);
+        passedStudentsValue.textContent = String(totalStudents - numberOfFailedStudents);
+        averageScoreValue.textContent = grades.length > 0
+            ? formatScore(Number((totalScore / grades.length).toFixed(2)))
+            : '0';
+    }
+
+    function addCell(row, value, className = '') {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+
+        if (className !== '') {
+            cell.className = className;
+        }
+
+        row.append(cell);
+
+        return cell;
+    }
+
+    function renderRows(grades, data, startIndex) {
+        rowsContainer.replaceChildren();
+
+        if (grades.length === 0) {
+            const row = document.createElement('tr');
+            const cell = addCell(row, 'Không tìm thấy kết quả học tập phù hợp.');
+            cell.colSpan = 8;
+            rowsContainer.append(row);
+            return;
+        }
+
+        grades.forEach((grade, index) => {
+            const student = getStudent(data, grade.studentId);
+            const subject = getSubject(data, grade.subjectCode);
+            const finalScore = calculateFinalScore(grade.coursework, grade.exam);
+            const classification = getAcademicClassification(finalScore);
+            const row = document.createElement('tr');
+            const classificationCell = document.createElement('td');
+            const outcomeCell = document.createElement('td');
+            const classificationBadge = document.createElement('span');
+            const outcome = document.createElement('span');
+            const outcomeIcon = document.createElement('span');
+
+            addCell(row, String(startIndex + index + 1));
+            addCell(row, student.id);
+            addCell(row, student.name, 'results-student-name');
+            addCell(row, student.class);
+            addCell(row, subject.name, 'results-subject-name');
+            addCell(row, formatScore(finalScore), `results-final-score${finalScore < 5 ? ' is-low' : ''}`);
+
+            classificationBadge.className = `results-classification is-${classification.style}`;
+            classificationBadge.textContent = classification.label;
+            classificationCell.append(classificationBadge);
+
+            outcome.className = `results-outcome${classification.passed ? ' is-passed' : ' is-failed'}`;
+            outcomeIcon.className = 'results-outcome-icon';
+            outcomeIcon.setAttribute('aria-hidden', 'true');
+            outcomeIcon.innerHTML = classification.passed
+                ? '<svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>'
+                : '<svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+            outcome.append(outcomeIcon, document.createTextNode(classification.passed ? 'Đạt' : 'Chưa đạt'));
+            outcomeCell.append(outcome);
+            row.append(classificationCell, outcomeCell);
+            rowsContainer.append(row);
+        });
+    }
+
+    function renderPagination(totalPages) {
+        const previousButton = document.createElement('button');
+        const nextButton = document.createElement('button');
+        const pageButtons = [];
+        const firstPage = Math.max(1, Math.min(currentPage - 2, totalPages - 4));
+        const lastPage = Math.min(totalPages, firstPage + 4);
+
+        previousButton.type = 'button';
+        previousButton.className = 'results-page-button results-page-previous';
+        previousButton.textContent = 'Trang trước';
+        previousButton.disabled = currentPage === 1;
+        previousButton.dataset.resultsPagePrevious = '';
+
+        for (let pageNumber = firstPage; pageNumber <= lastPage; pageNumber += 1) {
+            const pageButton = document.createElement('button');
+            pageButton.type = 'button';
+            pageButton.className = `results-page-button${pageNumber === currentPage ? ' is-current' : ''}`;
+            pageButton.textContent = String(pageNumber);
+            pageButton.dataset.resultsPageNumber = String(pageNumber);
+
+            if (pageNumber === currentPage) {
+                pageButton.setAttribute('aria-current', 'page');
+            }
+
+            pageButtons.push(pageButton);
+        }
+
+        nextButton.type = 'button';
+        nextButton.className = 'results-page-button';
+        nextButton.textContent = 'Trang sau';
+        nextButton.disabled = currentPage === totalPages;
+        nextButton.dataset.resultsPageNext = '';
+        pagination.replaceChildren(previousButton, ...pageButtons, nextButton);
+    }
+
+    function render() {
+        const data = loadStore();
+
+        if (!data) {
+            return;
+        }
+
+        if (!Object.prototype.hasOwnProperty.call(data, 'grades') && !hasShownMissingGradesNotice) {
+            showNotice('Chưa có dữ liệu điểm để tính kết quả học tập. Hãy nhập điểm trước khi tra cứu.');
+            hasShownMissingGradesNotice = true;
+        }
+
+        const grades = getValidResults(data);
+
+        renderFilterOptions(data, grades);
+
+        const filteredResults = getFilteredResults(grades, data);
+        const totalPages = Math.max(1, Math.ceil(filteredResults.length / pageSize));
+        currentPage = Math.min(currentPage, totalPages);
+        const startIndex = (currentPage - 1) * pageSize;
+        const visibleResults = filteredResults.slice(startIndex, startIndex + pageSize);
+        const firstVisible = filteredResults.length === 0 ? 0 : startIndex + 1;
+        const lastVisible = Math.min(startIndex + pageSize, filteredResults.length);
+
+        renderStatistics(filteredResults);
+        renderRows(visibleResults, data, startIndex);
+        countLabel.textContent = `Hiển thị ${firstVisible} - ${lastVisible} trong tổng số ${filteredResults.length} kết quả`;
+        renderPagination(totalPages);
+    }
+
+    document.addEventListener('click', (event) => {
+        if (event.target.closest('[data-results-reset]')) {
+            searchInput.value = '';
+            classFilter.value = '';
+            subjectFilter.value = '';
+            semesterFilter.value = '';
+            currentPage = 1;
+            render();
+            return;
+        }
+
+        if (event.target.closest('[data-results-page-previous]')) {
+            currentPage = Math.max(1, currentPage - 1);
+            render();
+        } else if (event.target.closest('[data-results-page-next]')) {
+            currentPage += 1;
+            render();
+        } else {
+            const pageButton = event.target.closest('[data-results-page-number]');
+
+            if (pageButton) {
+                currentPage = Number(pageButton.dataset.resultsPageNumber);
+                render();
+            }
+        }
+    });
+
+    searchInput.addEventListener('input', () => {
+        currentPage = 1;
+        render();
+    });
+    classFilter.addEventListener('change', () => {
+        currentPage = 1;
+        render();
+    });
+    subjectFilter.addEventListener('change', () => {
+        currentPage = 1;
+        render();
+    });
+    semesterFilter.addEventListener('change', () => {
+        currentPage = 1;
+        render();
+    });
+
+    render();
+    window.addEventListener('storage', (event) => {
+        if (event.key === storageKey) {
+            render();
+        }
+    });
+    window.addEventListener('mgst-demo-updated', render);
+}
+
 function initDashboardPage() {
     const page = document.querySelector('[data-dashboard-page]');
 
@@ -2131,9 +3127,568 @@ function initDashboardPage() {
     window.addEventListener('mgst-demo-updated', render);
 }
 
-loadStore();
+function initStudentSchedulePage() {
+    const page = document.querySelector('[data-student-schedule-page]');
+
+    if (!page) {
+        return;
+    }
+
+    const days = [
+        { value: 'Thứ 2', label: 'Thứ Hai' },
+        { value: 'Thứ 3', label: 'Thứ Ba' },
+        { value: 'Thứ 4', label: 'Thứ Tư' },
+        { value: 'Thứ 5', label: 'Thứ Năm' },
+        { value: 'Thứ 6', label: 'Thứ Sáu' },
+        { value: 'Thứ 7', label: 'Thứ Bảy' },
+        { value: 'Chủ nhật', label: 'Chủ nhật' },
+    ];
+    const semesterSelect = document.querySelector('[data-student-semester]');
+    const timetableSection = document.querySelector('[data-student-timetable-section]');
+    const timetableBody = document.querySelector('[data-student-timetable-body]');
+    const scheduleMessage = document.querySelector('[data-student-schedule-message]');
+    const dialog = document.querySelector('[data-student-schedule-dialog]');
+    const scheduleByCode = new Map();
+    const periodRowTemplates = Array.from(
+        timetableBody.querySelectorAll('[data-timetable-period]'),
+        (row) => row.cloneNode(true),
+    );
+    let selectedSemester = '';
+
+    function setText(selector, value) {
+        const element = document.querySelector(selector);
+
+        if (element) {
+            element.textContent = value;
+        }
+    }
+
+    function showScheduleMessage(messages) {
+        scheduleMessage.hidden = messages.length === 0;
+        scheduleMessage.textContent = messages.join(' ');
+        scheduleMessage.dataset.type = messages.length > 0 ? 'warning' : '';
+    }
+
+    function showEmptyTimetable() {
+        timetableSection.hidden = false;
+        renderTimetable([], new Map());
+    }
+
+    function renderSemesterOptions(semesters) {
+        const options = semesters.map((semester) => new Option(semester, semester));
+
+        if (options.length === 0) {
+            options.push(new Option('Chưa có học kỳ', ''));
+        }
+
+        semesterSelect.replaceChildren(...options);
+        selectedSemester = semesters.includes(selectedSemester) ? selectedSemester : (semesters[0] ?? '');
+        semesterSelect.value = selectedSemester;
+    }
+
+    function renderTimetable(schedules, subjectsByCode) {
+        const coveredPeriods = new Set();
+        const schedulesByDay = new Map(days.map((day) => [day.value, []]));
+
+        scheduleByCode.clear();
+        schedules.forEach((schedule) => {
+            schedulesByDay.get(schedule.day).push(schedule);
+            scheduleByCode.set(schedule.code, schedule);
+        });
+
+        schedulesByDay.forEach((daySchedules) => {
+            daySchedules.sort((first, second) => first.startPeriod - second.startPeriod);
+        });
+
+        timetableBody.replaceChildren();
+
+        periodRowTemplates.forEach((rowTemplate) => {
+            const period = Number(rowTemplate.dataset.timetablePeriod);
+            const row = rowTemplate.cloneNode(true);
+
+            while (row.children.length > 1) {
+                row.lastElementChild.remove();
+            }
+
+            days.forEach((day) => {
+                const cellKey = `${day.value}:${period}`;
+
+                if (coveredPeriods.has(cellKey)) {
+                    return;
+                }
+
+                const schedule = schedulesByDay.get(day.value)
+                    .find((item) => item.startPeriod === period);
+                const cell = document.createElement('td');
+
+                if (!schedule) {
+                    row.append(cell);
+                    return;
+                }
+
+                const subject = subjectsByCode.get(schedule.subjectCode);
+                const scheduleIndex = schedules.findIndex((item) => item.code === schedule.code);
+                const course = document.createElement('button');
+                const name = document.createElement('strong');
+                const details = document.createElement('span');
+
+                cell.rowSpan = schedule.endPeriod - schedule.startPeriod + 1;
+                cell.className = 'student-course-cell';
+                course.type = 'button';
+                course.className = `student-course-block student-course--${['blue', 'green', 'purple', 'orange'][scheduleIndex % 4]}`;
+                course.dataset.studentScheduleCode = schedule.code;
+                course.setAttribute(
+                    'aria-label',
+                    `${subject.name}, ${day.label}, tiết ${schedule.startPeriod} đến ${schedule.endPeriod}, phòng ${schedule.room}`,
+                );
+                name.textContent = subject.name;
+                details.textContent = `${schedule.subjectCode} · Tiết ${schedule.startPeriod}-${schedule.endPeriod} · ${schedule.room}`;
+                course.append(name, details);
+                cell.append(course);
+                row.append(cell);
+
+                for (let coveredPeriod = schedule.startPeriod + 1; coveredPeriod <= schedule.endPeriod; coveredPeriod += 1) {
+                    coveredPeriods.add(`${day.value}:${coveredPeriod}`);
+                }
+            });
+
+            timetableBody.append(row);
+        });
+    }
+
+    function render() {
+        const data = window.mgstStudentData;
+
+        if (!data) {
+            showEmptyTimetable();
+            showScheduleMessage(['Không thể tải dữ liệu thời khóa biểu.']);
+            return;
+        }
+
+        const student = data.students[0];
+
+        if (!student) {
+            setText('[data-student-name]', 'Sinh viên');
+            setText('[data-student-avatar]', 'S');
+            setText('[data-student-class-code]', '—');
+            setText('[data-student-class-name]', '—');
+            setText('[data-student-course]', '—');
+            setText('[data-student-id]', '—');
+            renderSemesterOptions([]);
+            showEmptyTimetable();
+            showScheduleMessage(['Chưa có thông tin sinh viên trong dữ liệu demo.']);
+            return;
+        }
+
+        const classItem = data.classes.find((item) => item.code === student.class);
+        const studentName = student.name.trim();
+
+        setText('[data-student-name]', student.name);
+        setText('[data-student-avatar]', Array.from(studentName)[0]?.toLocaleUpperCase('vi') ?? 'S');
+        setText('[data-student-class-code]', student.class);
+        setText('[data-student-class-name]', classItem?.name ?? '—');
+        setText('[data-student-course]', classItem?.course ?? '—');
+        setText('[data-student-id]', student.id);
+
+        if (!classItem) {
+            renderSemesterOptions([]);
+            showEmptyTimetable();
+            showScheduleMessage([`Không tìm thấy thông tin lớp ${student.class} của sinh viên.`]);
+            return;
+        }
+
+        const classSchedules = data.schedules.filter((schedule) => schedule.classCode === student.class);
+        const semesters = [...new Set(classSchedules.map((schedule) => schedule.semester))];
+
+        renderSemesterOptions(semesters);
+
+        if (selectedSemester === '') {
+            showEmptyTimetable();
+            showScheduleMessage([]);
+            return;
+        }
+
+        const subjectsByCode = new Map(data.subjects.map((subject) => [subject.code, subject]));
+        const issues = [];
+        const candidates = [];
+
+        classSchedules
+            .filter((schedule) => schedule.semester === selectedSemester)
+            .forEach((schedule) => {
+                const subject = subjectsByCode.get(schedule.subjectCode);
+                const dayExists = days.some((day) => day.value === schedule.day);
+                const validPeriods = Number.isInteger(schedule.startPeriod)
+                    && Number.isInteger(schedule.endPeriod)
+                    && schedule.startPeriod >= 1
+                    && schedule.endPeriod <= periodRowTemplates.length
+                    && schedule.endPeriod >= schedule.startPeriod;
+
+                if (!subject || !dayExists || !validPeriods) {
+                    issues.push(`Lịch ${schedule.code} thiếu môn học hợp lệ hoặc nằm ngoài khung thời khóa biểu.`);
+                    return;
+                }
+
+                candidates.push(schedule);
+            });
+
+        const acceptedSchedules = [];
+        const schedulesByDay = new Map(days.map((day) => [day.value, []]));
+
+        candidates
+            .sort((first, second) => (
+                days.findIndex((day) => day.value === first.day) - days.findIndex((day) => day.value === second.day)
+                || first.startPeriod - second.startPeriod
+            ))
+            .forEach((schedule) => {
+                const conflict = schedulesByDay.get(schedule.day)
+                    .find((accepted) => (
+                        schedule.startPeriod <= accepted.endPeriod
+                        && schedule.endPeriod >= accepted.startPeriod
+                    ));
+
+                if (conflict) {
+                    issues.push(`Lịch ${schedule.code} bị trùng tiết với lịch ${conflict.code} và chưa được hiển thị.`);
+                    return;
+                }
+
+                schedulesByDay.get(schedule.day).push(schedule);
+                acceptedSchedules.push(schedule);
+            });
+
+        showScheduleMessage(issues);
+
+        if (acceptedSchedules.length === 0) {
+            showEmptyTimetable();
+            return;
+        }
+
+        timetableSection.hidden = false;
+        renderTimetable(acceptedSchedules, subjectsByCode);
+    }
+
+    timetableBody.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-student-schedule-code]');
+        const schedule = button ? scheduleByCode.get(button.dataset.studentScheduleCode) : null;
+
+        if (!schedule) {
+            return;
+        }
+
+        const subject = window.mgstStudentData?.subjects.find((item) => item.code === schedule.subjectCode);
+
+        if (!subject) {
+            showScheduleMessage([`Không tìm thấy thông tin môn học ${schedule.subjectCode}.`]);
+            return;
+        }
+
+        setText('[data-student-dialog-subject]', subject.name);
+        setText('[data-student-dialog-day]', schedule.day);
+        setText('[data-student-dialog-periods]', `Tiết ${schedule.startPeriod} - ${schedule.endPeriod}`);
+        setText('[data-student-dialog-room]', schedule.room);
+        setText('[data-student-dialog-semester]', schedule.semester);
+        dialog.showModal();
+    });
+
+    semesterSelect.addEventListener('change', () => {
+        selectedSemester = semesterSelect.value;
+        render();
+    });
+
+    document.querySelector('[data-student-dialog-close]').addEventListener('click', () => {
+        dialog.close();
+    });
+
+    dialog.addEventListener('click', (event) => {
+        if (event.target === dialog) {
+            dialog.close();
+        }
+    });
+
+    render();
+}
+
+function initStudentResultsPage() {
+    const page = document.querySelector('[data-student-results-page]');
+
+    if (!page) {
+        return;
+    }
+
+    const semesterSelect = document.querySelector('[data-student-results-semester]');
+    const statsSection = document.querySelector('[data-student-results-stats]');
+    const emptyState = document.querySelector('[data-student-results-empty]');
+    const tableCard = document.querySelector('[data-student-results-table-card]');
+    const rowsContainer = document.querySelector('[data-student-results-rows]');
+    const countLabel = document.querySelector('[data-student-results-count]');
+    const pagination = document.querySelector('[data-student-results-pagination]');
+    let selectedSemester = '';
+    let currentPage = 1;
+
+    function getStudent(data) {
+        return data.students[0];
+    }
+
+    function getStudentGrades(data, student) {
+        if (!student || !Array.isArray(data.grades)) {
+            return [];
+        }
+
+        return data.grades
+            .filter((grade) => (
+                grade.studentId === student.id
+                && data.subjects.some((subject) => subject.code === grade.subjectCode)
+            ))
+            .sort((first, second) => {
+                const firstSubject = data.subjects.find((subject) => subject.code === first.subjectCode);
+                const secondSubject = data.subjects.find((subject) => subject.code === second.subjectCode);
+
+                return firstSubject.name.localeCompare(secondSubject.name, 'vi');
+            });
+    }
+
+    function getTotalScore(grade) {
+        return grade.totalScore;
+    }
+
+    function getGradeScale(grade) {
+        if (grade.letterGrade === null) {
+            return null;
+        }
+
+        return {
+            letter: grade.letterGrade,
+            gradePoint: grade.gradePoint,
+        };
+    }
+
+    function setStudentInformation(data, student) {
+        const classItem = student
+            ? data.classes.find((item) => item.code === student.class)
+            : null;
+        const studentName = student?.name.trim() ?? '';
+
+        document.querySelector('[data-student-name]').textContent = student?.name ?? 'Sinh viên';
+        document.querySelector('[data-student-avatar]').textContent = (
+            Array.from(studentName)[0]?.toLocaleUpperCase('vi') ?? 'S'
+        );
+        document.querySelector('[data-results-class-code]').textContent = student?.class ?? '—';
+        document.querySelector('[data-results-class-name]').textContent = classItem?.name ?? '—';
+        document.querySelector('[data-results-course]').textContent = classItem?.course ?? '—';
+        document.querySelector('[data-results-student-id]').textContent = student?.id ?? '—';
+    }
+
+    function renderSemesterOptions(grades) {
+        const semesters = [...new Set(grades.map((grade) => grade.semester))];
+        const options = semesters.map((semester) => new Option(semester, semester));
+
+        if (options.length === 0) {
+            options.push(new Option('Chưa có học kỳ', ''));
+        }
+
+        semesterSelect.replaceChildren(...options);
+        selectedSemester = semesters.includes(selectedSemester)
+            ? selectedSemester
+            : (semesters[0] ?? '');
+        semesterSelect.value = selectedSemester;
+    }
+
+    function renderStatistics(grades, data) {
+        let weightedPoints = 0;
+        let totalCredits = 0;
+        let passedCredits = 0;
+        let gradedCourses = 0;
+        let passedCourses = 0;
+
+        grades.forEach((grade) => {
+            const subject = data.subjects.find((item) => item.code === grade.subjectCode);
+            const totalScore = getTotalScore(grade);
+            const scale = getGradeScale(grade);
+
+            if (totalScore === null || !scale || !subject || !Number.isFinite(subject.credits)) {
+                return;
+            }
+
+            gradedCourses += 1;
+            totalCredits += subject.credits;
+            weightedPoints += scale.gradePoint * subject.credits;
+
+            if (totalScore >= 4) {
+                passedCourses += 1;
+                passedCredits += subject.credits;
+            }
+        });
+
+        document.querySelector('[data-results-gpa]').textContent = totalCredits > 0
+            ? (weightedPoints / totalCredits).toFixed(2)
+            : '—';
+        document.querySelector('[data-results-passed-credits]').textContent = String(passedCredits);
+        document.querySelector('[data-results-graded-courses]').textContent = String(gradedCourses);
+        document.querySelector('[data-results-passed-courses]').textContent = String(passedCourses);
+    }
+
+    function addCell(row, value, className = '') {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+
+        if (className !== '') {
+            cell.className = className;
+        }
+
+        row.append(cell);
+        return cell;
+    }
+
+    function renderRows(grades, data, startIndex) {
+        rowsContainer.replaceChildren();
+
+        grades.forEach((grade, index) => {
+            const subject = data.subjects.find((item) => item.code === grade.subjectCode);
+            const totalScore = getTotalScore(grade);
+            const scale = getGradeScale(grade);
+            const row = document.createElement('tr');
+            const outcomeCell = document.createElement('td');
+            const outcome = document.createElement('span');
+
+            addCell(row, String(startIndex + index + 1));
+            addCell(row, grade.subjectCode);
+            addCell(row, subject.name, 'student-results-subject-name');
+            addCell(row, String(subject.credits));
+            addCell(row, Number.isFinite(grade.coursework) ? formatScore(grade.coursework) : '—');
+            addCell(row, Number.isFinite(grade.exam) ? formatScore(grade.exam) : '—');
+            addCell(row, totalScore === null ? '—' : formatScore(totalScore), 'student-results-total');
+            addCell(row, scale?.letter ?? '—', 'student-results-letter');
+
+            outcome.className = `student-results-outcome${scale
+                ? (totalScore >= 4 ? ' is-passed' : ' is-failed')
+                : ' is-incomplete'}`;
+            outcome.textContent = scale
+                ? (totalScore >= 4 ? 'Đạt' : 'Chưa đạt')
+                : 'Chưa đủ điểm';
+            outcomeCell.append(outcome);
+            row.append(outcomeCell);
+            rowsContainer.append(row);
+        });
+    }
+
+    function renderPagination(totalRecords) {
+        const totalPages = Math.max(1, Math.ceil(totalRecords / pageSize));
+        currentPage = Math.min(currentPage, totalPages);
+        const startIndex = (currentPage - 1) * pageSize;
+        const visibleCount = Math.min(pageSize, totalRecords - startIndex);
+        const buttons = [];
+
+        if (totalPages > 1) {
+            const previousButton = document.createElement('button');
+            previousButton.type = 'button';
+            previousButton.textContent = 'Trang trước';
+            previousButton.disabled = currentPage === 1;
+            previousButton.dataset.studentResultsPrevious = '';
+            buttons.push(previousButton);
+
+            for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
+                const pageButton = document.createElement('button');
+                pageButton.type = 'button';
+                pageButton.textContent = String(pageNumber);
+                pageButton.dataset.studentResultsPage = String(pageNumber);
+
+                if (pageNumber === currentPage) {
+                    pageButton.setAttribute('aria-current', 'page');
+                }
+
+                buttons.push(pageButton);
+            }
+
+            const nextButton = document.createElement('button');
+            nextButton.type = 'button';
+            nextButton.textContent = 'Trang sau';
+            nextButton.disabled = currentPage === totalPages;
+            nextButton.dataset.studentResultsNext = '';
+            buttons.push(nextButton);
+        }
+
+        pagination.replaceChildren(...buttons);
+        return { startIndex, visibleCount };
+    }
+
+    function render() {
+        const data = window.mgstStudentData;
+
+        if (!data) {
+            setStudentInformation({ students: [], classes: [] }, null);
+            renderSemesterOptions([]);
+            statsSection.hidden = true;
+            tableCard.hidden = true;
+            emptyState.hidden = false;
+            return;
+        }
+
+        const student = getStudent(data);
+        const allStudentGrades = getStudentGrades(data, student);
+
+        setStudentInformation(data, student);
+        renderSemesterOptions(allStudentGrades);
+
+        const semesterGrades = allStudentGrades.filter((grade) => (
+            selectedSemester === '' || grade.semester === selectedSemester
+        ));
+
+        if (semesterGrades.length === 0) {
+            statsSection.hidden = true;
+            tableCard.hidden = true;
+            emptyState.hidden = false;
+            rowsContainer.replaceChildren();
+            countLabel.textContent = '';
+            pagination.replaceChildren();
+            currentPage = 1;
+            return;
+        }
+
+        statsSection.hidden = false;
+        tableCard.hidden = false;
+        emptyState.hidden = true;
+        renderStatistics(semesterGrades, data);
+
+        const { startIndex, visibleCount } = renderPagination(semesterGrades.length);
+        const visibleGrades = semesterGrades.slice(startIndex, startIndex + visibleCount);
+
+        renderRows(visibleGrades, data, startIndex);
+        countLabel.textContent = `Hiển thị ${startIndex + 1} - ${Math.min(
+            startIndex + visibleGrades.length,
+            semesterGrades.length,
+        )} trong tổng số ${semesterGrades.length} môn học`;
+    }
+
+    semesterSelect.addEventListener('change', () => {
+        selectedSemester = semesterSelect.value;
+        currentPage = 1;
+        render();
+    });
+
+    pagination.addEventListener('click', (event) => {
+        if (event.target.closest('[data-student-results-previous]')) {
+            currentPage = Math.max(1, currentPage - 1);
+        } else if (event.target.closest('[data-student-results-next]')) {
+            currentPage += 1;
+        } else {
+            const pageButton = event.target.closest('[data-student-results-page]');
+
+            if (pageButton) {
+                currentPage = Number(pageButton.dataset.studentResultsPage);
+            }
+        }
+
+        render();
+    });
+
+    render();
+}
+
 initStudentsPage();
 initClassesPage();
 initSubjectsPage();
 initSchedulesPage();
+initGradesPage();
+initResultsPage();
 initDashboardPage();
+initStudentSchedulePage();
+initStudentResultsPage();

@@ -21,7 +21,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
             <span>Quản lý môn học</span>
         </a>
-        <a class="sidebar-link" href="#" aria-disabled="true">
+        <a class="sidebar-link{{ request()->routeIs('admin.grades') ? ' is-active' : '' }}" href="{{ route('admin.grades') }}" @if (request()->routeIs('admin.grades')) aria-current="page" @endif>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
             <span>Quản lý điểm</span>
         </a>
@@ -29,14 +29,17 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>
             <span>Quản lý lịch học</span>
         </a>
-        <a class="sidebar-link sidebar-link-results" href="#" aria-disabled="true">
+        <a class="sidebar-link sidebar-link-results{{ request()->routeIs('admin.results') ? ' is-active' : '' }}" href="{{ route('admin.results') }}" @if (request()->routeIs('admin.results')) aria-current="page" @endif>
             <span class="results-mark" aria-hidden="true"></span>
-            <span>Kết Quả Học Tập</span>
+            <span>Kết quả học tập</span>
         </a>
     </nav>
 
-    <a class="logout-link" href="#" aria-disabled="true">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>
-        <span>Đăng xuất</span>
-    </a>
+    <form class="logout-form" method="POST" action="{{ route('logout') }}">
+        @csrf
+        <button class="logout-link" type="submit">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>
+            <span>Đăng xuất</span>
+        </button>
+    </form>
 </aside>

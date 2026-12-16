@@ -2,15 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class AdminStudentsTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_admin_students_url_renders_the_student_list_and_marks_its_menu_active(): void
     {
         $this->withoutVite();
 
-        $response = $this->get('/admin/students');
+        $response = $this->actingAs(User::factory()->admin()->create())
+            ->get('/admin/students');
 
         $response->assertOk()
             ->assertSee('Danh sách sinh viên')
