@@ -23,6 +23,8 @@ class AdminDashboardTest extends TestCase
             ->assertSee('data-dashboard-stat="subjects"', false)
             ->assertSee('data-dashboard-stat="registrations"', false)
             ->assertSee('data-dashboard-class-chart', false)
-            ->assertSee('data-dashboard-latest-students', false);
+            ->assertSee('data-dashboard-latest-students', false)
+            ->assertSee('href="'.route('demo.login').'"', false)
+            ->assertDontSee('aria-disabled="true"', false);
     }
 }

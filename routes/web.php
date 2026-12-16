@@ -74,3 +74,13 @@ Route::view('/admin/schedules', 'admin.schedules', [
         ['number' => 5, 'code' => 'LH005', 'subjectCode' => 'MH005', 'subjectName' => 'Nguyên lý marketing', 'class' => 'QT01', 'day' => 'Thứ 6', 'startPeriod' => 4, 'endPeriod' => 6, 'room' => 'C201', 'semester' => 'Học kỳ 1 năm học 2025-2026'],
     ],
 ])->name('admin.schedules');
+
+Route::view('/admin/grades', 'admin.grades')->name('admin.grades');
+
+Route::view('/admin/results', 'admin.results')->name('admin.results');
+
+Route::view('/login', 'auth.login')->name('demo.login');
+
+Route::view('/student/schedule', 'student.schedule')->name('student.schedule');
+
+Route::view('/student/results', 'student.results')->name('student.results');
