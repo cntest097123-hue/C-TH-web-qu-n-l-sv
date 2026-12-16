@@ -2,15 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class AdminResultsTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_admin_results_url_renders_the_results_table_and_marks_its_menu_active(): void
     {
         $this->withoutVite();
 
-        $response = $this->get('/admin/results');
+        $response = $this->actingAs(User::factory()->admin()->create())
+            ->get('/admin/results');
 
         $response->assertOk()
             ->assertSee('Tra cứu kết quả học tập')

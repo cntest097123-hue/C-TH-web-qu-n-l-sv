@@ -119,6 +119,16 @@ body.student-dashboard {
     text-decoration: none;
 }
 
+.student-logout-form {
+    width: 100%;
+    margin-top: auto;
+}
+
+.student-logout {
+    width: 100%;
+    margin-top: 0;
+}
+
 .student-main {
     min-width: 0;
 }

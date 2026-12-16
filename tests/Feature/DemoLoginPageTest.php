@@ -7,7 +7,7 @@ use Tests\TestCase;
 
 class DemoLoginPageTest extends TestCase
 {
-    public function test_login_design_renders_without_changing_the_homepage_login_route_contract(): void
+    public function test_login_page_renders_the_session_authentication_form(): void
     {
         $this->withoutVite();
 
@@ -18,10 +18,12 @@ class DemoLoginPageTest extends TestCase
             ->assertSee('Đăng nhập hệ thống quản lý sinh viên')
             ->assertSee('Tên đăng nhập')
             ->assertSee('Mật khẩu')
-            ->assertSee('data-demo-login-form', false)
-            ->assertSee('data-login-redirect="'.route('admin.dashboard').'"', false)
-            ->assertDontSee('required', false);
+            ->assertSee('method="POST"', false)
+            ->assertSee('action="'.route('login.store').'"', false)
+            ->assertSee('name="_token"', false)
+            ->assertSee('required', false);
 
-        $this->assertFalse(Route::has('login'));
+        $this->assertTrue(Route::has('login'));
+        $this->assertTrue(Route::has('login.store'));
     }
 }

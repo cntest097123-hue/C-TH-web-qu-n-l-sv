@@ -7,6 +7,9 @@
 
         <title>@yield('title', 'Thời khóa biểu - MGST')</title>
 
+        <script>
+            window.mgstStudentData = {{ \Illuminate\Support\Js::from($studentPageData) }};
+        </script>
         @fonts
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>
@@ -30,19 +33,22 @@
                     </a>
                 </nav>
 
-                <a class="student-logout" href="{{ route('demo.login') }}">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>
-                    <span>Đăng xuất</span>
-                </a>
+                <form class="student-logout-form" method="POST" action="{{ route('logout') }}">
+                    @csrf
+                    <button class="student-logout" type="submit">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>
+                        <span>Đăng xuất</span>
+                    </button>
+                </form>
             </aside>
 
             <div class="student-main">
                 <header class="student-topbar">
                     <h1>@yield('heading', 'Thời khóa biểu')</h1>
                     <div class="student-topbar-user">
-                        <span class="student-welcome">Xin chào, Sinh viên</span>
+                        <span class="student-welcome">Xin chào, {{ $student->full_name }}</span>
                         <span class="student-avatar" data-student-avatar aria-hidden="true">S</span>
-                        <span class="student-user-name" data-student-name>Sinh viên</span>
+                        <span class="student-user-name" data-student-name>{{ $student->full_name }}</span>
                     </div>
                 </header>
 

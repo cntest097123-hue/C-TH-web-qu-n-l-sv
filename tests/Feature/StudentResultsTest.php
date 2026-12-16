@@ -2,15 +2,22 @@
 
 namespace Tests\Feature;
 
+use App\Models\Student;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class StudentResultsTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_student_results_page_renders_with_results_navigation_active(): void
     {
         $this->withoutVite();
+        $studentUser = User::factory()->student()->create();
+        Student::factory()->for($studentUser)->create();
 
-        $response = $this->get(route('student.results'));
+        $response = $this->actingAs($studentUser)->get(route('student.results'));
 
         $response->assertOk()
             ->assertSee('Kết quả học tập')
@@ -29,6 +36,6 @@ class StudentResultsTest extends TestCase
             ->assertDontSee('class="student-nav-link is-active" href="'.route('student.schedule').'"', false)
             ->assertSee('aria-current="page"', false)
             ->assertSee('data-student-results-rows', false)
-            ->assertSee('href="'.route('demo.login').'"', false);
+            ->assertSee('action="'.route('logout').'"', false);
     }
 }
